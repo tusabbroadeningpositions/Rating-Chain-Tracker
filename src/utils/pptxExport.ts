@@ -264,8 +264,8 @@ export function drawOrgChartSlide(
   const yColHeader = yGroupLeader + rowHeight + rowGap;
   const yVerticalStackStart = yColHeader + rowHeight + rowGap;
 
-  const legendY = 7.14;
-  const legendTitleY = 6.78;
+  const legendY = 6.98;
+  const legendTitleY = 6.62;
   const maxVerticalHeight = legendTitleY - yVerticalStackStart - 0.15;
 
   const cardRowGap = 0.1;
@@ -607,7 +607,7 @@ export function drawOrgChartSlide(
 
   slide.addText(formattedMonthYear, {
     x: slideWidth - marginX - 6.0,
-    y: 6.95,
+    y: 6.79,
     w: 6.0,
     h: 0.55,
     align: "right",

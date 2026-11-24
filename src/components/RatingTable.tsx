@@ -2459,7 +2459,9 @@ export default function RatingTable({
   const getThruDateClass = (dateStr: string) => {
     if (!dateStr) return "";
     try {
-      const thruDate = new Date(dateStr);
+      const thruDate = /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())
+        ? new Date(dateStr.trim() + "T00:00:00")
+        : new Date(dateStr);
       const now = new Date();
       
       // Set times to 0 for date-only comparison
@@ -2473,7 +2475,10 @@ export default function RatingTable({
         return "bg-rose-100 text-rose-800 border-rose-200"; // Past due
       }
       if (diffDays <= 30) {
-        return "bg-amber-100 text-amber-800 border-amber-200"; // Within 30 days
+        return "bg-orange-200 text-orange-950 border-orange-300"; // Within 30 days (orange)
+      }
+      if (diffDays <= 60) {
+        return "bg-yellow-100 text-yellow-900 border-yellow-200"; // Within 60 days (yellow)
       }
     } catch (e) {
       console.error("Invalid date:", dateStr);
@@ -2986,14 +2991,21 @@ export default function RatingTable({
                   const reviewerMismatchInfo = getReviewerMismatchInfo(r);
                   const thruDateClass = getThruDateClass(r.thru);
                   const isPastDue = thruDateClass.includes("rose-100");
-                  const isDueSoon = thruDateClass.includes("amber-100");
+                  const isDueSoon30 = thruDateClass.includes("orange-200");
+                  const isDueSoon60 = thruDateClass.includes("yellow-100");
 
                   return (
                     <React.Fragment key={r.id}>
                       <tr 
                         className={`group ${
                           thruDateClass 
-                            ? `${thruDateClass} ${isPastDue ? "hover:bg-rose-200" : "hover:bg-amber-200"}` 
+                            ? `${thruDateClass} ${
+                                isPastDue
+                                  ? "hover:bg-rose-200"
+                                  : isDueSoon30
+                                    ? "hover:bg-orange-300"
+                                    : "hover:bg-yellow-200"
+                              }` 
                             : selectedVersion === "future" 
                               ? `bg-blue-50 hover:bg-blue-100`
                               : selectedVersion === "alternate"
@@ -3017,13 +3029,15 @@ export default function RatingTable({
                       } ${
                         isPastDue 
                           ? "bg-rose-100 group-hover:bg-rose-200" 
-                          : isDueSoon 
-                            ? "bg-amber-100 group-hover:bg-amber-200" 
-                            : selectedVersion === "future"
-                              ? "bg-blue-100 group-hover:bg-blue-200"
-                              : selectedVersion === "alternate"
-                                ? "bg-emerald-100 group-hover:bg-emerald-200"
-                                : `${isEven ? "bg-slate-50" : "bg-white"} group-hover:bg-slate-100`
+                          : isDueSoon30
+                            ? "bg-orange-200 group-hover:bg-orange-300"
+                            : isDueSoon60
+                              ? "bg-yellow-100 group-hover:bg-yellow-200" 
+                              : selectedVersion === "future"
+                                ? "bg-blue-100 group-hover:bg-blue-200"
+                                : selectedVersion === "alternate"
+                                  ? "bg-emerald-100 group-hover:bg-emerald-200"
+                                  : `${isEven ? "bg-slate-50" : "bg-white"} group-hover:bg-slate-100`
                       }`}>
                         <div className="flex flex-col">
                           <div className="flex items-center justify-between gap-1">

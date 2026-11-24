@@ -36,7 +36,8 @@ import {
   archiveCurrentVersion,
   deleteArchive,
   updateSchemeDates,
-  updateHistoryRecord
+  updateHistoryRecord,
+  isAccountMigrationInProgress
 } from "./lib/firebaseService";
 import { Share2, Link, Globe, Lock, CheckCircle2, History as HistoryIcon } from "lucide-react";
 
@@ -61,6 +62,22 @@ export default function App() {
   const [sharedScheme, setSharedScheme] = useState<RatingScheme | null>(null);
   const [copySuccess, setCopySuccess] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState<string>("current");
+  const [authRefreshTick, setAuthRefreshTick] = useState(0);
+
+  const handleAccountUpdated = (updatedUser: User | null, newActiveSchemeId?: string) => {
+    if (newActiveSchemeId) {
+      try {
+        localStorage.setItem(ACTIVE_SCHEME_KEY, newActiveSchemeId);
+      } catch (e) {
+        // ignore storage errors
+      }
+      setActiveSchemeId(newActiveSchemeId);
+    }
+    if (updatedUser) {
+      setUser(updatedUser);
+    }
+    setAuthRefreshTick(t => t + 1);
+  };
 
   // Safety fallback for loading state
   useEffect(() => {
@@ -106,6 +123,9 @@ export default function App() {
   // Auth Listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (u) => {
+      if (isAccountMigrationInProgress()) {
+        return;
+      }
       if (u) {
         setUser(u);
         setAuthChecked(true);
@@ -218,6 +238,9 @@ export default function App() {
       return;
     }
     const unsubscribe = subscribeToSchemes(user.uid, async (fetchedSchemes) => {
+      if (isAccountMigrationInProgress()) {
+        return;
+      }
       setSchemes(fetchedSchemes);
       if (fetchedSchemes.length > 0) {
         const schemeExists = fetchedSchemes.some(s => s.id === activeSchemeId);
@@ -240,7 +263,7 @@ export default function App() {
       }
     });
     return () => unsubscribe();
-  }, [user, activeSchemeId]);
+  }, [user, activeSchemeId, authRefreshTick]);
 
   // Records Listener
   useEffect(() => {
@@ -862,7 +885,13 @@ export default function App() {
             
             {/* Show Auth here on smaller screens */}
             <div className="lg:hidden">
-              <Auth user={user} isSharedView={isSharedView} />
+              <Auth
+                user={user}
+                isSharedView={isSharedView}
+                activeSchemeId={activeSchemeId}
+                authRefreshTick={authRefreshTick}
+                onAccountUpdated={handleAccountUpdated}
+              />
             </div>
           </div>
 
@@ -950,7 +979,13 @@ export default function App() {
             
             {/* Show Auth here on desktop */}
             <div className="hidden lg:block">
-              <Auth user={user} isSharedView={isSharedView} />
+              <Auth
+                user={user}
+                isSharedView={isSharedView}
+                activeSchemeId={activeSchemeId}
+                authRefreshTick={authRefreshTick}
+                onAccountUpdated={handleAccountUpdated}
+              />
             </div>
           </div>
 

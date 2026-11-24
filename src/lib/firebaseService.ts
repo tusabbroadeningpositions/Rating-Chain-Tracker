@@ -12,7 +12,8 @@ import {
   writeBatch,
   updateDoc,
   orderBy,
-  addDoc
+  addDoc,
+  WriteBatch
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
 import { ArmyRatingRecord, RatingScheme, Note } from "../types";
@@ -869,4 +870,254 @@ export async function deleteNote(noteId: string): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `${NOTES_COL}/${noteId}`);
   }
+}
+
+// --- ACCOUNT CREDENTIAL MIGRATION HELPERS ---
+
+let accountMigrationInProgress = false;
+
+export function isAccountMigrationInProgress(): boolean {
+  return accountMigrationInProgress;
+}
+
+export function setAccountMigrationInProgress(inProgress: boolean): void {
+  accountMigrationInProgress = inProgress;
+}
+
+export interface AccountMigrationSnapshot {
+  oldUserId: string;
+  schemes: any[];
+  records: any[];
+  notes: any[];
+  historyByRecordId: Record<string, any[]>;
+}
+
+async function commitOpsInChunks(ops: Array<(batch: WriteBatch) => void>): Promise<void> {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach(op => op(batch));
+    await batch.commit();
+  }
+}
+
+export async function exportAccountDataForMigration(userId: string): Promise<AccountMigrationSnapshot> {
+  try {
+    const schemesQ = query(collection(db, SCHEMES_COL), where("userId", "==", userId));
+    const recordsQ = query(collection(db, RECORDS_COL), where("userId", "==", userId));
+    const notesQ = query(collection(db, NOTES_COL), where("userId", "==", userId));
+
+    const [schemesSnap, recordsSnap, notesSnap] = await Promise.all([
+      getDocs(schemesQ),
+      getDocs(recordsQ),
+      getDocs(notesQ),
+    ]);
+
+    const schemes = schemesSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+    const records = recordsSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+    const notes = notesSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+
+    const historyByRecordId: Record<string, any[]> = {};
+    await Promise.all(
+      records.map(async (rec) => {
+        try {
+          const histSnap = await getDocs(collection(db, RECORDS_COL, rec.id, HISTORY_COL));
+          if (!histSnap.empty) {
+            historyByRecordId[rec.id] = histSnap.docs.map(hd => ({ ...hd.data(), _docId: hd.id }));
+          }
+        } catch (err) {
+          console.warn(`Failed to export history for record ${rec.id}:`, err);
+        }
+      })
+    );
+
+    return {
+      oldUserId: userId,
+      schemes,
+      records,
+      notes,
+      historyByRecordId,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, SCHEMES_COL);
+  }
+}
+
+export async function commitAccountMigration(
+  snapshot: AccountMigrationSnapshot,
+  newUserId: string,
+  previousActiveSchemeId?: string | null
+): Promise<{ schemeIdMap: Record<string, string>; newActiveSchemeId: string | null }> {
+  const schemeIdMap: Record<string, string> = {};
+  const recordIdMap: Record<string, string> = {};
+
+  snapshot.schemes.forEach((s) => {
+    schemeIdMap[s.id] = doc(collection(db, SCHEMES_COL)).id;
+  });
+
+  snapshot.records.forEach((r) => {
+    if (schemeIdMap[r.schemeId]) {
+      recordIdMap[r.id] = doc(collection(db, RECORDS_COL)).id;
+    }
+  });
+
+  const remapId = (val: any) => {
+    if (typeof val === "string" && recordIdMap[val]) {
+      return recordIdMap[val];
+    }
+    return val;
+  };
+
+  // 1. Create schemes first (required by Firestore security rules before records/notes can reference them)
+  const schemeOps: Array<(batch: WriteBatch) => void> = [];
+  snapshot.schemes.forEach((s) => {
+    const newSchemeId = schemeIdMap[s.id];
+    const schemeRef = doc(db, SCHEMES_COL, newSchemeId);
+    const schemePayload: Record<string, any> = {
+      id: newSchemeId,
+      name: (typeof s.name === "string" && s.name.trim()) ? s.name.slice(0, 150) : "Rating Scheme",
+      userId: newUserId,
+      isShared: !!s.isShared,
+      allowEdit: !!s.allowEdit,
+      allowEditCurrent: !!s.allowEditCurrent,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (typeof s.effectiveAsOf === "string") schemePayload.effectiveAsOf = s.effectiveAsOf;
+    if (typeof s.proposedEffectiveDateFuture === "string") schemePayload.proposedEffectiveDateFuture = s.proposedEffectiveDateFuture;
+    if (typeof s.proposedEffectiveDateAlternate === "string") schemePayload.proposedEffectiveDateAlternate = s.proposedEffectiveDateAlternate;
+
+    schemeOps.push((batch) => batch.set(schemeRef, schemePayload));
+  });
+
+  try {
+    await commitOpsInChunks(schemeOps);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, SCHEMES_COL);
+  }
+
+  // 2. Create records, history snapshots, and notes
+  const dependentOps: Array<(batch: WriteBatch) => void> = [];
+
+  snapshot.records.forEach((r) => {
+    const newSchemeId = schemeIdMap[r.schemeId];
+    const newRecordId = recordIdMap[r.id];
+    if (!newSchemeId || !newRecordId) return;
+
+    const recordRef = doc(db, RECORDS_COL, newRecordId);
+    const cleanRecord: Record<string, any> = {};
+    Object.entries(r).forEach(([k, v]) => {
+      if (v !== undefined) cleanRecord[k] = v;
+    });
+
+    const recordVersion = typeof r.version === "string" ? r.version : "current";
+    const recordPayload: Record<string, any> = {
+      ...cleanRecord,
+      id: newRecordId,
+      schemeId: newSchemeId,
+      userId: newUserId,
+      version: recordVersion,
+      element: typeof r.element === "string" ? r.element : "",
+      rank: typeof r.rank === "string" ? r.rank : "",
+      name: typeof r.name === "string" ? r.name : "",
+      role: typeof r.role === "string" ? r.role : "",
+      raterId: remapId(r.raterId),
+      seniorRaterId: remapId(r.seniorRaterId),
+      reviewerId: remapId(r.reviewerId),
+      updatedAt: serverTimestamp(),
+    };
+    if (r.corNewRaterId !== undefined) recordPayload.corNewRaterId = remapId(r.corNewRaterId);
+    if (r.lateRaterId !== undefined) recordPayload.lateRaterId = remapId(r.lateRaterId);
+    if (r.lateSeniorRaterId !== undefined) recordPayload.lateSeniorRaterId = remapId(r.lateSeniorRaterId);
+    if (r.parentRecordId !== undefined) recordPayload.parentRecordId = remapId(r.parentRecordId);
+
+    dependentOps.push((batch) => batch.set(recordRef, recordPayload));
+
+    const histEntries = snapshot.historyByRecordId[r.id] || [];
+    histEntries.forEach((h) => {
+      const histRef = doc(collection(recordRef, HISTORY_COL));
+      const { _docId, ...restHist } = h;
+      const cleanHist: Record<string, any> = {};
+      Object.entries(restHist).forEach(([k, v]) => {
+        if (v !== undefined) cleanHist[k] = v;
+      });
+      const histPayload: Record<string, any> = {
+        ...cleanHist,
+        id: newRecordId,
+        historyId: histRef.id,
+        schemeId: newSchemeId,
+        userId: newUserId,
+        version: typeof h.version === "string" ? h.version : recordVersion,
+        raterId: remapId(h.raterId),
+        seniorRaterId: remapId(h.seniorRaterId),
+        reviewerId: remapId(h.reviewerId),
+        snapshotAt: h.snapshotAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (h.corNewRaterId !== undefined) histPayload.corNewRaterId = remapId(h.corNewRaterId);
+      if (h.lateRaterId !== undefined) histPayload.lateRaterId = remapId(h.lateRaterId);
+      if (h.lateSeniorRaterId !== undefined) histPayload.lateSeniorRaterId = remapId(h.lateSeniorRaterId);
+
+      dependentOps.push((batch) => batch.set(histRef, histPayload));
+    });
+  });
+
+  snapshot.notes.forEach((n) => {
+    const newSchemeId = schemeIdMap[n.schemeId];
+    if (!newSchemeId) return;
+    const noteRef = doc(collection(db, NOTES_COL));
+    dependentOps.push((batch) =>
+      batch.set(noteRef, {
+        id: noteRef.id,
+        schemeId: newSchemeId,
+        userId: newUserId,
+        soldierName: typeof n.soldierName === "string" ? n.soldierName.trim().toLowerCase() : "",
+        content: typeof n.content === "string" ? n.content : "",
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+  });
+
+  try {
+    await commitOpsInChunks(dependentOps);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, RECORDS_COL);
+  }
+
+  const newActiveSchemeId =
+    previousActiveSchemeId && schemeIdMap[previousActiveSchemeId]
+      ? schemeIdMap[previousActiveSchemeId]
+      : Object.values(schemeIdMap)[0] || null;
+
+  return { schemeIdMap, newActiveSchemeId };
+}
+
+export async function cleanupOldAccountData(snapshot: AccountMigrationSnapshot): Promise<void> {
+  // Delete dependent history, records, and notes BEFORE deleting schemes (so security rules still see scheme ownership)
+  const dependentDeleteOps: Array<(batch: WriteBatch) => void> = [];
+
+  snapshot.records.forEach((r) => {
+    const histEntries = snapshot.historyByRecordId[r.id] || [];
+    histEntries.forEach((h) => {
+      if (h._docId) {
+        dependentDeleteOps.push((batch) =>
+          batch.delete(doc(db, RECORDS_COL, r.id, HISTORY_COL, h._docId))
+        );
+      }
+    });
+    dependentDeleteOps.push((batch) => batch.delete(doc(db, RECORDS_COL, r.id)));
+  });
+
+  snapshot.notes.forEach((n) => {
+    dependentDeleteOps.push((batch) => batch.delete(doc(db, NOTES_COL, n.id)));
+  });
+
+  await commitOpsInChunks(dependentDeleteOps);
+
+  const schemeDeleteOps: Array<(batch: WriteBatch) => void> = snapshot.schemes.map((s) => (batch) =>
+    batch.delete(doc(db, SCHEMES_COL, s.id))
+  );
+  await commitOpsInChunks(schemeDeleteOps);
 }
