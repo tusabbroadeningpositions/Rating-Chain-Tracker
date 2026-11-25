@@ -1032,10 +1032,16 @@ export function exportNcoerReportToPPTX(
   const now = new Date();
   now.setHours(0, 0, 0, 0);
 
+  const parseLocalDate = (dateStr: string): Date => {
+    const trimmed = dateStr.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? new Date(trimmed + "T00:00:00") : new Date(trimmed);
+  };
+
   const formatNiceDate = (dateStr: string | undefined): string => {
     if (!dateStr) return "N/A";
     try {
-      const d = new Date(dateStr);
+      const d = parseLocalDate(dateStr);
+      if (isNaN(d.getTime())) return dateStr || "N/A";
       return d.toLocaleDateString("en-US", {
         year: "numeric",
         month: "short",
@@ -1049,7 +1055,8 @@ export function exportNcoerReportToPPTX(
   const getDaysRemainingText = (thruStr: string | undefined): string => {
     if (!thruStr) return "N/A";
     try {
-      const thruDate = new Date(thruStr);
+      const thruDate = parseLocalDate(thruStr);
+      if (isNaN(thruDate.getTime())) return "N/A";
       thruDate.setHours(0, 0, 0, 0);
       const diffTime = thruDate.getTime() - now.getTime();
       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -1091,16 +1098,18 @@ export function exportNcoerReportToPPTX(
     const currentRec = findCurrentRecord(r);
     if (r.thru) {
       try {
-        const thruDate = new Date(r.thru);
-        thruDate.setHours(0, 0, 0, 0);
-        const diffTime = thruDate.getTime() - now.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        if (diffDays <= 30) {
-          baseReportItems.push({
-            record: r,
-            thru: r.thru,
-            isLate: false
-          });
+        const thruDate = parseLocalDate(r.thru);
+        if (!isNaN(thruDate.getTime())) {
+          thruDate.setHours(0, 0, 0, 0);
+          const diffTime = thruDate.getTime() - now.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          if (diffDays <= 60) {
+            baseReportItems.push({
+              record: r,
+              thru: r.thru,
+              isLate: false
+            });
+          }
         }
       } catch (e) {}
     }
@@ -1114,8 +1123,8 @@ export function exportNcoerReportToPPTX(
   });
 
   baseReportItems.sort((a, b) => {
-    const dateA = new Date(a.thru).getTime() || 0;
-    const dateB = new Date(b.thru).getTime() || 0;
+    const dateA = parseLocalDate(a.thru).getTime() || 0;
+    const dateB = parseLocalDate(b.thru).getTime() || 0;
     return dateA - dateB;
   });
 
@@ -1124,6 +1133,7 @@ export function exportNcoerReportToPPTX(
     { id: "reviewing", name: "Reviewing (HR / CSM)" },
     { id: "signatures_edits", name: "Out for Signatures / Returned for Edits" },
     { id: "0_29_past", name: "0 to 29 Days Past Thru (Not Submitted)" },
+    { id: "upcoming_60", name: "Due Within 60 Days (Upcoming)" },
     { id: "late_hqda", name: "Late to HQDA" }
   ];
 
@@ -1218,13 +1228,13 @@ export function exportNcoerReportToPPTX(
       const currentRec = findCurrentRecord(r);
       const status = currentRec.ncoerStatus || "Not Submitted to HR";
       
-      const thruDate = new Date(item.thru);
+      const thruDate = parseLocalDate(item.thru);
       thruDate.setHours(0, 0, 0, 0);
       const diffTime = now.getTime() - thruDate.getTime();
       const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
       const hqdaDueStr = item.isLate ? (currentRec.priorDueHqda || add90Days(item.thru)) : (r.dueHqda || add90Days(item.thru));
-      const hqdaDate = new Date(hqdaDueStr);
+      const hqdaDate = parseLocalDate(hqdaDueStr);
       hqdaDate.setHours(0, 0, 0, 0);
       const isPastHqda = now > hqdaDate;
 
@@ -1237,6 +1247,8 @@ export function exportNcoerReportToPPTX(
           return status === "Out for Signatures" || status === "Returned for Edits";
         case "0_29_past":
           return diffDays >= 0 && diffDays < 30 && status === "Not Submitted to HR";
+        case "upcoming_60":
+          return diffDays < 0 && status !== "Submitted to HQDA";
         case "late_hqda":
           return isPastHqda && status !== "Submitted to HQDA";
         default:

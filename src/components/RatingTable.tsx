@@ -155,13 +155,16 @@ export default function RatingTable({
           const currentRec = findCurrentRecord(r);
           const status = currentRec.ncoerStatus || "Not Submitted to HR";
           
-          const thruDate = new Date(item.thru);
+          const parseLocal = (ds: string) =>
+            /^\d{4}-\d{2}-\d{2}$/.test(ds.trim()) ? new Date(ds.trim() + "T00:00:00") : new Date(ds);
+
+          const thruDate = parseLocal(item.thru);
           thruDate.setHours(0, 0, 0, 0);
           const diffTime = now.getTime() - thruDate.getTime();
           const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
           const hqdaDueStr = item.isLate ? (currentRec.priorDueHqda || add90Days(item.thru)) : (r.dueHqda || add90Days(item.thru));
-          const hqdaDate = new Date(hqdaDueStr);
+          const hqdaDate = parseLocal(hqdaDueStr);
           hqdaDate.setHours(0, 0, 0, 0);
           const isPastHqda = now > hqdaDate;
 
@@ -174,6 +177,8 @@ export default function RatingTable({
               return status === "Out for Signatures" || status === "Returned for Edits";
             case "0_29_past":
               return diffDays >= 0 && diffDays < 30 && status === "Not Submitted to HR";
+            case "upcoming_60":
+              return diffDays < 0 && status !== "Submitted to HQDA";
             case "late_hqda":
               return isPastHqda && status !== "Submitted to HQDA";
             default:
@@ -211,7 +216,10 @@ export default function RatingTable({
 
     reportItems.forEach(item => {
       if (item.thru) {
-        const thruDate = new Date(item.thru);
+        const thruDate = /^\d{4}-\d{2}-\d{2}$/.test(item.thru.trim())
+          ? new Date(item.thru.trim() + "T00:00:00")
+          : new Date(item.thru);
+        thruDate.setHours(0, 0, 0, 0);
         const diffTime = thruDate.getTime() - now.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
         if (diffDays < 0) totalPastDue++;
@@ -248,6 +256,7 @@ export default function RatingTable({
                      <option value="reviewing" className="bg-slate-800">REVIEWING - HR OR CSM</option>
                      <option value="signatures_edits" className="bg-slate-800">OUT FOR SIGNATURES / EDITS</option>
                      <option value="0_29_past" className="bg-slate-800">0 TO 29 DAYS PAST THRU (NOT SUBMITTED)</option>
+                     <option value="upcoming_60" className="bg-slate-800">DUE WITHIN 60 DAYS (UPCOMING)</option>
                      <option value="late_hqda" className="bg-slate-800">LATE TO HQDA</option>
                    </select>
 
@@ -297,14 +306,14 @@ export default function RatingTable({
                 <div className="grid grid-cols-1 md:grid-cols-3 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden divide-y md:divide-y-0 md:divide-x divide-slate-200">
                   <div className="p-4">
                     <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Report Focus</p>
-                    <p className="text-sm font-bold text-slate-800">NCOERs Due within 30 Days / Overdue</p>
+                    <p className="text-sm font-bold text-slate-800">NCOERs Due within 60 Days / Overdue</p>
                   </div>
                   <div className="p-4">
                     <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Critical Overdue</p>
                     <p className="text-lg font-black text-rose-600 leading-tight">{totalPastDue} Soldiers Overdue</p>
                   </div>
                   <div className="p-4">
-                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Upcoming Action (30 Days)</p>
+                    <p className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1">Upcoming Action (60 Days)</p>
                     <p className="text-lg font-black text-amber-600 leading-tight">{totalComingDue} Soldiers Upcoming</p>
                   </div>
                 </div>
@@ -322,7 +331,9 @@ export default function RatingTable({
                   </div>
                   <div className="divide-y divide-slate-100">
                     {reportItems.map((item, idx) => {
-                      const thruDate = new Date(item.thru);
+                      const thruDate = /^\d{4}-\d{2}-\d{2}$/.test(item.thru.trim())
+                        ? new Date(item.thru.trim() + "T00:00:00")
+                        : new Date(item.thru);
                       thruDate.setHours(0, 0, 0, 0);
                       const diffTime = thruDate.getTime() - now.getTime();
                       const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -932,6 +943,11 @@ export default function RatingTable({
     document.body.removeChild(link);
   };
 
+  const parseLocalReportDate = (dateStr: string): Date => {
+    const trimmed = dateStr.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? new Date(trimmed + "T00:00:00") : new Date(trimmed);
+  };
+
   // Shared logic for NCOER report data
   const getReportItems = () => {
     const now = new Date();
@@ -941,19 +957,21 @@ export default function RatingTable({
 
     records.forEach(r => {
       const currentRec = findCurrentRecord(r);
-      // Check current NCOER
+      // Check current NCOER (due within 60 days or past due)
       if (r.thru) {
         try {
-          const thruDate = new Date(r.thru);
-          thruDate.setHours(0, 0, 0, 0);
-          const diffTime = thruDate.getTime() - now.getTime();
-          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-          if (diffDays <= 30) {
-            reportItems.push({
-              record: r,
-              thru: r.thru,
-              isLate: false
-            });
+          const thruDate = parseLocalReportDate(r.thru);
+          if (!isNaN(thruDate.getTime())) {
+            thruDate.setHours(0, 0, 0, 0);
+            const diffTime = thruDate.getTime() - now.getTime();
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            if (diffDays <= 60) {
+              reportItems.push({
+                record: r,
+                thru: r.thru,
+                isLate: false
+              });
+            }
           }
         } catch (e) {}
       }
@@ -970,8 +988,8 @@ export default function RatingTable({
 
     // Sort reportItems by thru date ascending
     reportItems.sort((a, b) => {
-      const dateA = new Date(a.thru).getTime() || 0;
-      const dateB = new Date(b.thru).getTime() || 0;
+      const dateA = parseLocalReportDate(a.thru).getTime() || 0;
+      const dateB = parseLocalReportDate(b.thru).getTime() || 0;
       return dateA - dateB;
     });
 
@@ -979,8 +997,8 @@ export default function RatingTable({
   };
 
   // Handle PDF NCOER Report Export
-  const handleExportNcoerReport = (filteredItems?: { record: ArmyRatingRecord; thru: string; isLate: boolean }[]) => {
-    const reportItems = filteredItems || getReportItems();
+  const handleExportNcoerReport = (filteredItems?: { record: ArmyRatingRecord; thru: string; isLate: boolean }[] | unknown) => {
+    const reportItems = Array.isArray(filteredItems) ? filteredItems : getReportItems();
     const now = new Date();
     now.setHours(0, 0, 0, 0);
 
@@ -993,7 +1011,8 @@ export default function RatingTable({
     const formatNiceDate = (dateStr: string | undefined): string => {
       if (!dateStr) return "N/A";
       try {
-        const d = new Date(dateStr);
+        const d = parseLocalReportDate(dateStr);
+        if (isNaN(d.getTime())) return dateStr || "N/A";
         return d.toLocaleDateString("en-US", {
           year: "numeric",
           month: "short",
@@ -1007,7 +1026,8 @@ export default function RatingTable({
     const getDaysRemainingText = (thruStr: string | undefined): { text: string; color: [number, number, number] } => {
       if (!thruStr) return { text: "N/A", color: [100, 116, 139] };
       try {
-        const thruDate = new Date(thruStr);
+        const thruDate = parseLocalReportDate(thruStr);
+        if (isNaN(thruDate.getTime())) return { text: "N/A", color: [100, 116, 139] };
         thruDate.setHours(0, 0, 0, 0);
         const diffTime = thruDate.getTime() - now.getTime();
         const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
@@ -1161,7 +1181,7 @@ export default function RatingTable({
       doc.setFont("helvetica", "normal");
       doc.setFontSize(9);
       doc.setTextColor(100, 116, 139);
-      doc.text("All NCOER schedules are currently up-to-date. No records are past due or within 30 days of their thru date.", 148, 68, { align: "center" });
+      doc.text("All NCOER schedules are currently up-to-date. No records are past due or within 60 days of their thru date.", 148, 68, { align: "center" });
       
       const sanitizedRoster = (activeSchemeName || "Active_Roster")
         .replace(/[^a-zA-Z0-9-_ ]/g, "")
@@ -1178,15 +1198,17 @@ export default function RatingTable({
     let totalComingDue = 0;
 
     reportItems.forEach(item => {
-      const r = item.record;
       if (item.thru) {
-        const thruDate = new Date(item.thru);
-        const diffTime = thruDate.getTime() - now.getTime();
-        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-        if (diffDays < 0) {
-          totalPastDue++;
-        } else {
-          totalComingDue++;
+        const thruDate = parseLocalReportDate(item.thru);
+        if (!isNaN(thruDate.getTime())) {
+          thruDate.setHours(0, 0, 0, 0);
+          const diffTime = thruDate.getTime() - now.getTime();
+          const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+          if (diffDays < 0) {
+            totalPastDue++;
+          } else {
+            totalComingDue++;
+          }
         }
       }
     });
@@ -1208,7 +1230,7 @@ export default function RatingTable({
     doc.setFont("helvetica", "bold");
     doc.setFontSize(9);
     doc.setTextColor(30, 41, 59);
-    doc.text("NCOERs Due within 30 Days / Overdue", 20, 39);
+    doc.text("NCOERs Due within 60 Days / Overdue", 20, 39);
 
     // Card 2: Past Due
     doc.setFont("helvetica", "normal");
@@ -1224,7 +1246,7 @@ export default function RatingTable({
     doc.setFont("helvetica", "normal");
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text("UPCOMING ACTION (30 DAYS)", 190, 33);
+    doc.text("UPCOMING ACTION (60 DAYS)", 190, 33);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(10.5);
     doc.setTextColor(217, 119, 6); // amber-600
@@ -1354,7 +1376,7 @@ export default function RatingTable({
       drawStatusPill(statusPillX, statusPillY, statusPillW, statusPillH, statusToDraw, ncoerInfo.isCustom);
 
       // Col 7: Due to HQDA
-      doc.setFont("helvetica", "mono");
+      doc.setFont("courier", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(100, 116, 139);
       const hqdaDueStr = isActuallyLate ? (currentRec.priorDueHqda || add90Days(thruToUse)) : (r.dueHqda || add90Days(r.thru));
@@ -2671,10 +2693,10 @@ export default function RatingTable({
             {selectedVersion === "current" && (
               <>
                 <button
-                  onClick={handleExportNcoerReport}
+                  onClick={() => handleExportNcoerReport()}
                   className="px-3 py-1.5 text-white bg-slate-800 hover:bg-slate-900 border border-slate-700 rounded text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
                   id="btn-export-ncoer-pdf"
-                  title="Exports a professional PDF report showing NCOERs due within 30 days or past due"
+                  title="Exports a professional PDF report showing NCOERs due within 60 days or past due"
                 >
                   <FileDown className="w-3.5 h-3.5 text-amber-500" />
                   Export NCOER Report (PDF)
