@@ -4,7 +4,6 @@
  */
 
 import { ArmyRatingRecord, RatingRole, formatNameToLastFirstRank } from "../types";
-import { add90Days } from "./dateUtils";
 
 export interface NcoerReportExportItem {
   record: ArmyRatingRecord;
@@ -195,14 +194,13 @@ export function exportNcoerReportToImage({
 
   // Column definitions (total = 1328px)
   const cols = [
-    { label: "SOLDIER (RANK / NAME)", x: padX, w: 215 },
-    { label: "ELEMENT", x: padX + 215, w: 105 },
-    { label: "DUTY TITLE & MOSC", x: padX + 320, w: 190 },
-    { label: "THRU DATE (DAYS)", x: padX + 510, w: 145 },
-    { label: "RATER", x: padX + 655, w: 175 },
-    { label: "SENIOR RATER", x: padX + 830, w: 175 },
-    { label: "NCOER STATUS", x: padX + 1005, w: 195 },
-    { label: "DUE TO HQDA", x: padX + 1200, w: 128 },
+    { label: "SOLDIER (RANK / NAME)", x: padX, w: 240 },
+    { label: "ELEMENT", x: padX + 240, w: 118 },
+    { label: "DUTY TITLE & MOSC", x: padX + 358, w: 215 },
+    { label: "THRU DATE (DAYS)", x: padX + 573, w: 160 },
+    { label: "RATER", x: padX + 733, w: 195 },
+    { label: "SENIOR RATER", x: padX + 928, w: 195 },
+    { label: "NCOER STATUS", x: padX + 1123, w: 205 },
   ];
 
   // Measurement canvas for accurate row heights before allocating final canvas
@@ -220,7 +218,6 @@ export function exportNcoerReportToImage({
     srLines: string[];
     statusToDraw: string;
     isCustom: boolean;
-    hqdaFormatted: string;
     rowHeight: number;
   }
 
@@ -265,10 +262,6 @@ export function exportNcoerReportToImage({
     const raterLines = wrapText(mCtx, helperGetName(raterToUse), cols[4].w - 16);
     const srLines = wrapText(mCtx, helperGetName(srToUse), cols[5].w - 16);
 
-    const hqdaDueStr = isActuallyLate
-      ? currentRec.priorDueHqda || add90Days(thruToUse)
-      : r.dueHqda || add90Days(r.thru);
-
     const maxLines = Math.max(
       soldierLines.length,
       elementLines.length,
@@ -290,7 +283,6 @@ export function exportNcoerReportToImage({
       srLines,
       statusToDraw,
       isCustom: ncoerInfo.isCustom,
-      hqdaFormatted: formatNiceDate(hqdaDueStr),
       rowHeight,
     };
   });
@@ -422,9 +414,6 @@ export function exportNcoerReportToImage({
     if (i === 6) {
       ctx.textAlign = "center";
       ctx.fillText(col.label, col.x + col.w / 2, tableHeaderTop + tableHeaderH / 2);
-    } else if (i === 7) {
-      ctx.textAlign = "right";
-      ctx.fillText(col.label, col.x + col.w - 12, tableHeaderTop + tableHeaderH / 2);
     } else {
       ctx.textAlign = "left";
       ctx.fillText(col.label, col.x + 10, tableHeaderTop + tableHeaderH / 2);
@@ -529,13 +518,6 @@ export function exportNcoerReportToImage({
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(row.statusToDraw || "—", pillX + pillW / 2, pillY + pillH / 2, pillW - 12);
-
-      // Col 7: Due to HQDA
-      ctx.fillStyle = "#475569";
-      ctx.font = "bold 12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-      ctx.textAlign = "right";
-      ctx.textBaseline = "top";
-      ctx.fillText(row.hqdaFormatted, cols[7].x + cols[7].w - 12, textTopY);
 
       y += row.rowHeight;
     });
