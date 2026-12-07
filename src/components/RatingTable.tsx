@@ -11,10 +11,11 @@ import { ArmyRatingRecord, RatingRole, formatNameToLastFirstRank, isLooksLikeId,
 import { parseCSV, generateTemplateCSV, formatDateToMDYYYY, formatDateToYYYYMMDD } from "../utils/csvHandler";
 import { add90Days } from "../utils/dateUtils";
 import { getRoleColors } from "../utils/orgChartLayout";
-import { Search, FileDown, Upload, Trash2, Edit2, Plus, RefreshCw, HelpCircle, FileSpreadsheet, X, CalendarPlus, Layers, AlertTriangle, ChevronRight, ChevronDown, History as HistoryIcon, Info, AlertCircle, RotateCcw, CheckCircle2, FileText, Sparkles, ShieldAlert } from "lucide-react";
+import { Search, FileDown, Upload, Trash2, Edit2, Plus, RefreshCw, HelpCircle, FileSpreadsheet, X, CalendarPlus, Layers, AlertTriangle, ChevronRight, ChevronDown, History as HistoryIcon, Info, AlertCircle, RotateCcw, CheckCircle2, FileText, Sparkles, ShieldAlert, Image as ImageIcon } from "lucide-react";
 import { subscribeToRecordHistory, restoreRecordHistory, deleteHistoryRecord, subscribeToNotes, addNote, deleteNote } from "../lib/firebaseService";
 import ConfirmDialog from "./ConfirmDialog";
 import { exportNcoerReportToPPTX } from "../utils/pptxExport";
+import { exportNcoerReportToImage } from "../utils/ncoerReportImageExport";
 import DiscrepancyEtpModal from "./DiscrepancyEtpModal";
 
 interface RatingTableProps {
@@ -112,6 +113,8 @@ export default function RatingTable({
   const [overwriteLateDecision, setOverwriteLateDecision] = useState<{ current: ArmyRatingRecord; projected: ArmyRatingRecord } | null>(null);
   const [overwriteDecisionView, setOverwriteDecisionView] = useState<"choice" | "late-mode">("choice");
   const [isShowingReportPreview, setIsShowingReportPreview] = useState(false);
+  const [isNcoerExportOpen, setIsNcoerExportOpen] = useState(false);
+  const ncoerExportDropdownRef = useRef<HTMLDivElement>(null);
   
   // Duplicate handling states
   const [redirectDuplicates, setRedirectDuplicates] = useState(true);
@@ -421,19 +424,29 @@ export default function RatingTable({
               <AlertCircle className="w-4 h-4" />
               <span>Report dynamically filtered by {reportItems.length} active records.</span>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-2.5">
               <button
                 onClick={() => setIsShowingReportPreview(false)}
-                className="px-6 py-2.5 bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest cursor-pointer"
+                className="px-5 py-2.5 bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest cursor-pointer"
               >
                 Close Preview
+              </button>
+              <button
+                onClick={() => {
+                  handleExportNcoerImage(reportItems);
+                  setIsShowingReportPreview(false);
+                }}
+                className="px-5 py-2.5 bg-emerald-600 text-white hover:bg-emerald-700 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-emerald-200 cursor-pointer"
+              >
+                <ImageIcon className="w-4 h-4" />
+                Download Image (PNG)
               </button>
               <button
                 onClick={() => {
                   exportNcoerReportToPPTX(allRecords || [], records, activeSchemeName);
                   setIsShowingReportPreview(false);
                 }}
-                className="px-6 py-2.5 bg-amber-600 text-white hover:bg-amber-700 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-amber-200 cursor-pointer"
+                className="px-5 py-2.5 bg-amber-600 text-white hover:bg-amber-700 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest flex items-center gap-2 shadow-lg shadow-amber-200 cursor-pointer"
               >
                 <Layers className="w-4 h-4" />
                 Download PowerPoint (PPTX)
@@ -443,7 +456,7 @@ export default function RatingTable({
                   handleExportNcoerReport(reportItems);
                   setIsShowingReportPreview(false);
                 }}
-                className="px-6 py-2.5 bg-blue-600 text-white hover:bg-blue-700 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest shadow-lg shadow-blue-200 flex items-center gap-2"
+                className="px-5 py-2.5 bg-blue-600 text-white hover:bg-blue-700 font-black text-[10px] rounded-xl transition-all uppercase tracking-widest shadow-lg shadow-blue-200 flex items-center gap-2 cursor-pointer"
               >
                 <FileDown className="w-4 h-4" />
                 Download PDF Report
@@ -468,6 +481,28 @@ export default function RatingTable({
       window.removeEventListener("scroll", handleWindowScroll);
     };
   }, [showGreenLine]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (
+        ncoerExportDropdownRef.current &&
+        !ncoerExportDropdownRef.current.contains(event.target as Node)
+      ) {
+        setIsNcoerExportOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsNcoerExportOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1397,6 +1432,21 @@ export default function RatingTable({
       .replace(/\s+/g, "_");
 
     doc.save(`NCOER_Due_Report_${sanitizedRoster}_${new Date().toISOString().split('T')[0]}.pdf`);
+  };
+
+  // Handle PNG Image NCOER Report Export
+  const handleExportNcoerImage = (filteredItems?: { record: ArmyRatingRecord; thru: string; isLate: boolean }[] | unknown) => {
+    const reportItems = Array.isArray(filteredItems) ? filteredItems : getReportItems();
+    exportNcoerReportToImage({
+      reportItems,
+      records,
+      allRecords,
+      activeSchemeName,
+      getEffectiveStatus: (rec) => {
+        const info = getEffectiveNcoerStatusAndColor(rec);
+        return { status: info.status, isCustom: info.isCustom };
+      },
+    });
   };
 
   // Handle Excel Export
@@ -2588,7 +2638,7 @@ export default function RatingTable({
   return (
     <div className="space-y-4 transition-colors duration-500 min-h-screen bg-slate-100">
       {/* Search, Filter & Actions Bar */}
-      <div className={`bg-white rounded shadow-sm border p-3 space-y-3 mx-4 mt-4 transition-all duration-300 ${
+      <div className={`relative z-[70] bg-white rounded shadow-sm border p-3 space-y-3 mx-4 mt-4 transition-all duration-300 ${
         selectedVersion === "future" ? "border-blue-200" : 
         selectedVersion === "alternate" ? "border-emerald-200" : 
         selectedVersion.startsWith("archive_") ? "border-amber-400/80 ring-2 ring-amber-500/10 bg-amber-50/5" :
@@ -2691,26 +2741,116 @@ export default function RatingTable({
               Export Excel (.xlsx)
             </button>
             {selectedVersion === "current" && (
-              <>
+              <div className="relative" ref={ncoerExportDropdownRef}>
                 <button
-                  onClick={() => handleExportNcoerReport()}
+                  type="button"
+                  onClick={() => setIsNcoerExportOpen((prev) => !prev)}
                   className="px-3 py-1.5 text-white bg-slate-800 hover:bg-slate-900 border border-slate-700 rounded text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
-                  id="btn-export-ncoer-pdf"
-                  title="Exports a professional PDF report showing NCOERs due within 60 days or past due"
+                  id="btn-export-ncoer-dropdown"
+                  aria-expanded={isNcoerExportOpen}
+                  aria-haspopup="menu"
+                  title="Export NCOER Report (60 days or past due) as PDF, PowerPoint, or PNG Image"
                 >
                   <FileDown className="w-3.5 h-3.5 text-amber-500" />
-                  Export NCOER Report (PDF)
+                  <span>Export NCOER Report</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                      isNcoerExportOpen ? "rotate-180" : ""
+                    }`}
+                  />
                 </button>
-                <button
-                  onClick={() => exportNcoerReportToPPTX(allRecords || [], records, activeSchemeName)}
-                  className="px-3 py-1.5 text-white bg-amber-600 hover:bg-amber-700 rounded text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
-                  id="btn-export-ncoer-pptx"
-                  title="Exports a professional PowerPoint report slide deck containing NCOER categorizations"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Export NCOER Report (PPTX)
-                </button>
-              </>
+
+                {isNcoerExportOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-slate-200 rounded-lg shadow-xl z-[80] overflow-hidden divide-y divide-slate-100"
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="btn-export-ncoer-pdf"
+                      onClick={() => {
+                        setIsNcoerExportOpen(false);
+                        handleExportNcoerReport();
+                      }}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer group"
+                    >
+                      <div className="p-1.5 rounded bg-blue-50 text-blue-600 border border-blue-100 shrink-0 mt-0.5">
+                        <FileText className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800 group-hover:text-blue-700">
+                            PDF Document
+                          </span>
+                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200">
+                            .PDF
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
+                          Printable landscape report (within 60 days / overdue)
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="btn-export-ncoer-pptx"
+                      onClick={() => {
+                        setIsNcoerExportOpen(false);
+                        exportNcoerReportToPPTX(allRecords || [], records, activeSchemeName);
+                      }}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer group"
+                    >
+                      <div className="p-1.5 rounded bg-amber-50 text-amber-600 border border-amber-100 shrink-0 mt-0.5">
+                        <Layers className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800 group-hover:text-amber-700">
+                            PowerPoint Deck
+                          </span>
+                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                            .PPTX
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
+                          Categorized NCOER slides for briefings
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      id="btn-export-ncoer-image"
+                      onClick={() => {
+                        setIsNcoerExportOpen(false);
+                        handleExportNcoerImage();
+                      }}
+                      className="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer group"
+                    >
+                      <div className="p-1.5 rounded bg-emerald-50 text-emerald-600 border border-emerald-100 shrink-0 mt-0.5">
+                        <ImageIcon className="w-3.5 h-3.5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-800 group-hover:text-emerald-700">
+                            High-Res Image
+                          </span>
+                          <span className="text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            .PNG
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
+                          Single image snapshot for quick sharing
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
             {readOnly && (
               <p className="text-[10px] text-slate-500 font-medium uppercase tracking-wider">
