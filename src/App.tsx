@@ -483,10 +483,10 @@ export default function App() {
     if (!bypassCheck) {
       const oldRecord = records.find(r => r.id === record.id);
       if (oldRecord && oldRecord.raterId !== record.raterId) {
-        const activeVersion = record.version || selectedVersion;
+        const activeVersion = record.version || selectedVersion || "current";
         // Find ratees who have this soldier as their rater in this version and whose Senior Rater is not already the new rater
         const rateesToUpdate = records.filter(
-          r => r.raterId === record.id && r.version === activeVersion && r.seniorRaterId !== record.raterId
+          r => r.raterId === record.id && (r.version || "current") === activeVersion && r.seniorRaterId !== record.raterId
         );
 
         if (rateesToUpdate.length > 0) {

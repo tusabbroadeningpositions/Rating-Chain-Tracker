@@ -38,6 +38,9 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
   const [dueHqdaDate, setDueHqdaDate] = useState("");
   const [raterId, setRaterId] = useState("");
   const [raterEffectiveDate, setRaterEffectiveDate] = useState("");
+  const [raterInputMode, setRaterInputMode] = useState<"roster" | "custom">("roster");
+  const [raterManualRank, setRaterManualRank] = useState("LTC");
+  const [raterManualName, setRaterManualName] = useState("");
   const [seniorRaterId, setSeniorRaterId] = useState("");
   const [seniorRaterEffectiveDate, setSeniorRaterEffectiveDate] = useState("");
   const [srManualRank, setSrManualRank] = useState("MAJ");
@@ -86,7 +89,7 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
         if (role === RatingRole.ELEMENT_LEADER) {
           const currentSrManualFormatted = srManualName.trim() ? formatNameToLastFirstRank(srManualName.trim(), srManualRank.trim()) : "";
           const expectedSrRec = rList.find(r => r.id === expectedSrId);
-          const expectedSrName = expectedSrRec ? formatNameToLastFirstRank(expectedSrRec.name, expectedSrRec.rank) : expectedSrId;
+          const expectedSrName = expectedSrRec ? formatNameToLastFirstRank(expectedSrRec.name, expectedSrRec.rank) : formatNameToLastFirstRank(expectedSrId);
           if (currentSrManualFormatted.toLowerCase() !== expectedSrName.toLowerCase()) {
             isDifferent = true;
           }
@@ -144,6 +147,40 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
     }
   };
 
+  const parseManualRankAndName = (rawVal: string, defaultRank = "MAJ"): { rank: string; name: string } => {
+    if (!rawVal) return { rank: defaultRank, name: "" };
+    const trimmed = rawVal.trim();
+    const matchParentheses = trimmed.match(/^(.*?)\s*\(([^)]+)\)$/);
+    if (matchParentheses) {
+      const rawName = matchParentheses[1].trim();
+      const rawRank = matchParentheses[2].trim();
+      return {
+        rank: rawRank.toUpperCase(),
+        name: formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, "")
+      };
+    }
+    const upperTrimmed = trimmed.toUpperCase();
+    const matchedRank = SENIOR_RATER_RANKS.find(rk => upperTrimmed.startsWith(rk + " "));
+    if (matchedRank) {
+      const rawName = trimmed.substring(matchedRank.length + 1).trim();
+      return {
+        rank: matchedRank,
+        name: formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, "")
+      };
+    }
+    const customPrefixMatch = trimmed.match(/^([A-Za-z0-9.-]{2,8})\s+([^,]+,\s*.+)$/);
+    if (customPrefixMatch) {
+      return {
+        rank: customPrefixMatch[1].trim().toUpperCase(),
+        name: formatNameToLastFirstRank(customPrefixMatch[2].trim())
+      };
+    }
+    return {
+      rank: defaultRank,
+      name: formatNameToLastFirstRank(trimmed).replace(/\s*\([^)]+\)$/, "")
+    };
+  };
+
   const handleAcceptSrChange = (raterEffDate: string, srEffDate: string, reviewerId?: string, reviewerEffDate?: string) => {
     if (!srChangeProposal) return;
     
@@ -163,24 +200,9 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
         setSrManualRank(targetSrRec.rank || "MAJ");
         setSrManualName(targetSrRec.name);
       } else if (!isLooksLikeId(srChangeProposal.proposedSrId)) {
-        const rawSeniorRater = srChangeProposal.proposedSrId;
-        const matchParentheses = rawSeniorRater.match(/^(.*?)\s*\(([^)]+)\)$/);
-        if (matchParentheses) {
-          const rawName = matchParentheses[1].trim();
-          const rawRank = matchParentheses[2].trim();
-          setSrManualName(formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, ""));
-          setSrManualRank(rawRank);
-        } else {
-          const matchedRank = SENIOR_RATER_RANKS.find(rk => rawSeniorRater.startsWith(rk + " "));
-          if (matchedRank) {
-            setSrManualRank(matchedRank);
-            const rawName = rawSeniorRater.substring(matchedRank.length + 1).trim();
-            setSrManualName(formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, ""));
-          } else {
-            setSrManualRank("MAJ");
-            setSrManualName(formatNameToLastFirstRank(rawSeniorRater).replace(/\s*\([^)]+\)$/, ""));
-          }
-        }
+        const parsed = parseManualRankAndName(srChangeProposal.proposedSrId, "MAJ");
+        setSrManualRank(parsed.rank);
+        setSrManualName(parsed.name);
       } else {
         setSrManualRank("MAJ");
         setSrManualName("");
@@ -253,11 +275,28 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
       setLateRaterId(findIdByName(ncoerRecordToUse.lateRaterId || editingRecord.raterId || ""));
       setLateSeniorRaterId(findIdByName(ncoerRecordToUse.lateSeniorRaterId || editingRecord.seniorRaterId || ""));
 
-      setRaterId(findIdByName(editingRecord.raterId));
+      const searchSource = allRecords && allRecords.length > 0 ? allRecords : records;
+      const resolvedRaterId = findIdByName(editingRecord.raterId);
+      setRaterId(resolvedRaterId);
       setRaterEffectiveDate(editingRecord.raterEffectiveDate || "");
+      const editingIsOic = editingRecord.role === RatingRole.OIC || editingRecord.role === "OIC";
+      const matchedRaterRecord = searchSource.find(r => r.id === resolvedRaterId);
+      if (matchedRaterRecord) {
+        setRaterInputMode("roster");
+        setRaterManualRank("LTC");
+        setRaterManualName("");
+      } else if (resolvedRaterId && resolvedRaterId !== "-" && !isLooksLikeId(resolvedRaterId)) {
+        const parsedRater = parseManualRankAndName(resolvedRaterId, "LTC");
+        setRaterManualRank(parsedRater.rank);
+        setRaterManualName(parsedRater.name);
+        setRaterInputMode("custom");
+      } else {
+        setRaterManualRank("LTC");
+        setRaterManualName("");
+        setRaterInputMode(editingIsOic ? "custom" : "roster");
+      }
       
       const rawSeniorRater = editingRecord.seniorRaterId || "";
-      const searchSource = allRecords && allRecords.length > 0 ? allRecords : records;
       const matchedSrRecord = searchSource.find(r => r.id === rawSeniorRater);
       if (matchedSrRecord) {
         setSeniorRaterId(matchedSrRecord.id);
@@ -265,23 +304,9 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
         setSrManualName(matchedSrRecord.name);
       } else if (rawSeniorRater && !isLooksLikeId(rawSeniorRater)) {
         setSeniorRaterId(rawSeniorRater);
-        const matchParentheses = rawSeniorRater.match(/^(.*?)\s*\(([^)]+)\)$/);
-        if (matchParentheses) {
-          const rawName = matchParentheses[1].trim();
-          const rawRank = matchParentheses[2].trim();
-          setSrManualName(formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, ""));
-          setSrManualRank(rawRank);
-        } else {
-          const matchedRank = SENIOR_RATER_RANKS.find(rk => rawSeniorRater.startsWith(rk + " "));
-          if (matchedRank) {
-            setSrManualRank(matchedRank);
-            const rawName = rawSeniorRater.substring(matchedRank.length + 1).trim();
-            setSrManualName(formatNameToLastFirstRank(rawName).replace(/\s*\([^)]+\)$/, ""));
-          } else {
-            setSrManualRank("MAJ");
-            setSrManualName(formatNameToLastFirstRank(rawSeniorRater).replace(/\s*\([^)]+\)$/, ""));
-          }
-        }
+        const parsedSr = parseManualRankAndName(rawSeniorRater, "MAJ");
+        setSrManualRank(parsedSr.rank);
+        setSrManualName(parsedSr.name);
       } else {
         setSeniorRaterId(rawSeniorRater || "");
         setSrManualRank("MAJ");
@@ -325,6 +350,9 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
       
       setRaterId("");
       setRaterEffectiveDate("");
+      setRaterInputMode("roster");
+      setRaterManualRank("LTC");
+      setRaterManualName("");
       setSeniorRaterId("");
       setSrManualRank("MAJ");
       setSrManualName("");
@@ -392,6 +420,10 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
     e.preventDefault();
     if (!name.trim()) return;
 
+    const computedRaterId = (isOic && raterInputMode === "custom")
+      ? (raterManualName.trim() ? formatNameToLastFirstRank(raterManualName.trim(), raterManualRank.trim()) : "")
+      : raterId;
+
     const computedSeniorRaterId = (role === RatingRole.ELEMENT_LEADER)
       ? (srManualName.trim() ? formatNameToLastFirstRank(srManualName.trim(), srManualRank.trim()) : seniorRaterId)
       : seniorRaterId;
@@ -406,7 +438,7 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
       from: fromDate,
       thru: thruDate,
       dueHqda: dueHqdaDate,
-      raterId,
+      raterId: computedRaterId,
       raterEffectiveDate,
       seniorRaterId: computedSeniorRaterId,
       seniorRaterEffectiveDate,
@@ -495,8 +527,15 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
       }
     }
 
+    if (raterManualName.trim()) {
+      const formatted = formatNameToLastFirstRank(raterManualName.trim(), raterManualRank.trim());
+      if (formatted && !searchSource.some(rec => rec.id === formatted)) {
+        map.set(formatted, formatted);
+      }
+    }
+
     return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
-  }, [records, allRecords, srManualRank, srManualName]);
+  }, [records, allRecords, srManualRank, srManualName, raterManualRank, raterManualName]);
 
   // Combine availableRaters and manualSeniorRaters into unified sorted option lists
   const combinedRaterRoleOptions = React.useMemo(() => {
@@ -752,6 +791,14 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
                   setRole("");
                 } else {
                   setRole(val);
+                  const pool = allRecords && allRecords.length > 0 ? allRecords : records;
+                  if (val === RatingRole.OIC) {
+                    if (!pool.some(rec => rec.id === raterId)) {
+                      setRaterInputMode("custom");
+                    }
+                  } else if (raterInputMode === "custom" && !raterManualName.trim()) {
+                    setRaterInputMode("roster");
+                  }
                 }
               }}
               className="flex-1 px-3 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 font-semibold bg-slate-50/50"
@@ -1223,9 +1270,81 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
 
               {/* 2. Senior Rater Manual Entry (Second) */}
               <div className="space-y-2 bg-white p-3 rounded border border-sky-200 shadow-sm md:col-span-2">
-                <label className="text-[10px] font-bold text-sky-900 uppercase tracking-wider block">
-                  2. Senior Rater (Manual Entry)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold text-sky-900 uppercase tracking-wider block">
+                    2. Senior Rater (Manual Entry)
+                  </label>
+                  {selectedRaterRecord?.raterId && selectedRaterRecord.raterId !== "-" && (() => {
+                    const raterOwnerSource = allRecords && allRecords.length > 0 ? allRecords : records;
+                    const oicRaterRec = raterOwnerSource.find(rec => rec.id === selectedRaterRecord.raterId);
+                    const targetSrDisplay = oicRaterRec
+                      ? formatNameToLastFirstRank(oicRaterRec.name, oicRaterRec.rank)
+                      : formatNameToLastFirstRank(selectedRaterRecord.raterId);
+                    const currentSrFormatted = srManualName.trim()
+                      ? formatNameToLastFirstRank(srManualName.trim(), srManualRank.trim())
+                      : "";
+                    if (!targetSrDisplay || currentSrFormatted.toLowerCase() === targetSrDisplay.toLowerCase()) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (oicRaterRec) {
+                            setSeniorRaterId(oicRaterRec.id);
+                            setSrManualRank(oicRaterRec.rank || "MAJ");
+                            setSrManualName(oicRaterRec.name);
+                          } else {
+                            const parsed = parseManualRankAndName(selectedRaterRecord.raterId, "MAJ");
+                            setSeniorRaterId(selectedRaterRecord.raterId);
+                            setSrManualRank(parsed.rank);
+                            setSrManualName(parsed.name);
+                          }
+                          if (!seniorRaterEffectiveDate && raterEffectiveDate) {
+                            setSeniorRaterEffectiveDate(raterEffectiveDate);
+                          }
+                        }}
+                        className="px-2 py-0.5 bg-sky-100 hover:bg-sky-200 text-sky-800 border border-sky-300 rounded text-[10px] font-bold transition-colors cursor-pointer"
+                      >
+                        Use {selectedRaterRecord.role === RatingRole.OIC ? "OIC" : "Rater"}&apos;s Rater: {targetSrDisplay}
+                      </button>
+                    );
+                  })()}
+                </div>
+
+                {combinedRaterOptions.length > 0 && (
+                  <div className="space-y-1">
+                    <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                      Quick-Fill from Existing / External Raters
+                    </label>
+                    <select
+                      id="select-sr-quick-fill"
+                      value=""
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (!val) return;
+                        const rList = allRecords && allRecords.length > 0 ? allRecords : records;
+                        const matched = rList.find(rec => rec.id === val);
+                        if (matched) {
+                          setSeniorRaterId(matched.id);
+                          setSrManualRank(matched.rank || "MAJ");
+                          setSrManualName(matched.name);
+                        } else {
+                          const parsed = parseManualRankAndName(val, "MAJ");
+                          setSeniorRaterId(val);
+                          setSrManualRank(parsed.rank);
+                          setSrManualName(parsed.name);
+                        }
+                      }}
+                      className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs text-slate-700 bg-slate-50/70 focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    >
+                      <option value="">-- Optional: Pick an existing / external person to populate below --</option>
+                      {combinedRaterOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Rank */}
@@ -1301,6 +1420,274 @@ export default function RatingForm({ records, allRecords, onSave, onCancel, edit
                     onChange={(e) => setSeniorRaterEffectiveDate(e.target.value)}
                     className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-sky-500 text-slate-800 bg-white font-mono"
                   />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : isOic ? (
+          <div className="p-3.5 bg-amber-50/70 border border-amber-200 rounded-md space-y-3 animate-fade-in">
+            <div>
+              <h5 className="text-[11px] font-bold text-amber-950 uppercase tracking-wider">
+                OIC Rating Chain
+              </h5>
+              <p className="text-[10px] text-amber-800 font-medium">
+                Enter an external / custom rater (not in the Element roster) or choose someone from the roster. Updating this rater will prompt to update the Element Leader&apos;s Senior Rater.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* 1. OIC Rater (Custom External or Roster) */}
+              <div className="space-y-2.5 bg-white p-3 rounded border border-amber-200 shadow-sm md:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-[10px] font-bold text-amber-950 uppercase tracking-wider block">
+                    1. Rater (Direct Supervisor)
+                  </label>
+                  <div className="inline-flex rounded border border-slate-200 bg-slate-100 p-0.5">
+                    <button
+                      type="button"
+                      id="btn-oic-rater-custom"
+                      onClick={() => {
+                        setRaterInputMode("custom");
+                        if (!raterManualName && raterId) {
+                          const rList = allRecords && allRecords.length > 0 ? allRecords : records;
+                          const matched = rList.find(rec => rec.id === raterId);
+                          if (matched) {
+                            setRaterManualRank(matched.rank || "LTC");
+                            setRaterManualName(matched.name);
+                          } else if (!isLooksLikeId(raterId)) {
+                            const parsed = parseManualRankAndName(raterId, "LTC");
+                            setRaterManualRank(parsed.rank);
+                            setRaterManualName(parsed.name);
+                          }
+                        }
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                        raterInputMode === "custom"
+                          ? "bg-amber-500 text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Custom / External
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-oic-rater-roster"
+                      onClick={() => setRaterInputMode("roster")}
+                      className={`px-2 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                        raterInputMode === "roster"
+                          ? "bg-amber-500 text-slate-900 shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      Select from Roster
+                    </button>
+                  </div>
+                </div>
+
+                {raterInputMode === "custom" ? (
+                  <div className="space-y-2.5">
+                    {manualSeniorRaters.length > 0 && (
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                          Quick-Fill Existing External Name
+                        </label>
+                        <select
+                          id="select-oic-external-quick-fill"
+                          value=""
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            const parsed = parseManualRankAndName(val, "LTC");
+                            setRaterManualRank(parsed.rank);
+                            setRaterManualName(parsed.name);
+                          }}
+                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs text-slate-700 bg-slate-50/70 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        >
+                          <option value="">-- Optional: Pick a previously entered external name --</option>
+                          {manualSeniorRaters.map((m) => (
+                            <option key={m} value={m}>
+                              {formatNameToLastFirstRank(m)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">
+                          Rater Rank
+                        </label>
+                        <div className="flex gap-1.5">
+                          <select
+                            id="select-oic-rater-rank"
+                            value={SENIOR_RATER_RANKS.includes(raterManualRank) ? raterManualRank : "custom"}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === "custom") {
+                                setRaterManualRank("");
+                              } else {
+                                setRaterManualRank(val);
+                              }
+                            }}
+                            className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                          >
+                            {SENIOR_RATER_RANKS.map((rk) => (
+                              <option key={rk} value={rk}>
+                                {rk}
+                              </option>
+                            ))}
+                            <option value="custom">Other / Custom</option>
+                          </select>
+                          {!SENIOR_RATER_RANKS.includes(raterManualRank) && (
+                            <input
+                              id="input-oic-rater-custom-rank"
+                              type="text"
+                              placeholder="Rank"
+                              value={raterManualRank}
+                              onChange={(e) => setRaterManualRank(e.target.value.toUpperCase())}
+                              className="w-20 px-2 py-1.5 border border-slate-200 rounded text-xs text-slate-800 bg-white font-bold uppercase"
+                            />
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">
+                          Rater Name (Last, First)
+                        </label>
+                        <input
+                          id="input-oic-rater-name"
+                          type="text"
+                          placeholder="e.g. Smith, Jane"
+                          value={raterManualName}
+                          onChange={(e) => setRaterManualName(e.target.value)}
+                          onBlur={() => {
+                            if (raterManualName.trim()) {
+                              const formatted = formatNameToLastFirstRank(raterManualName.trim()).replace(/\s*\([^)]+\)$/, "");
+                              setRaterManualName(formatted);
+                            }
+                          }}
+                          className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs font-semibold text-slate-800 bg-white focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                      </div>
+                    </div>
+
+                    {raterManualName.trim() && (
+                      <p className="text-[10px] text-amber-900 font-semibold">
+                        Listed as:{" "}
+                        <span className="font-bold">
+                          {formatNameToLastFirstRank(raterManualName.trim(), raterManualRank.trim())}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <select
+                      id="select-rater"
+                      value={raterId}
+                      onChange={(e) => handleRaterSelect(e.target.value)}
+                      className={`w-full px-2.5 py-1.5 border rounded text-xs text-slate-800 bg-white focus:outline-none focus:ring-1 ${
+                        twoRanksAboveWarning || sameRankWarning ? "border-rose-300 focus:ring-rose-500 bg-rose-50/30" : "border-slate-200 focus:ring-amber-500"
+                      }`}
+                    >
+                      <option value="">-- None (Top Level) --</option>
+                      {combinedRaterRoleOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {(twoRanksAboveWarning || sameRankWarning) && (
+                      <div className="mt-1.5 text-[10px] font-semibold text-rose-600 bg-rose-50 border border-rose-100 rounded p-1.5 flex items-start gap-1">
+                        <AlertTriangle className="w-3 h-3 text-rose-500 flex-shrink-0 mt-0.5 animate-pulse" />
+                        <span>{twoRanksAboveWarning || sameRankWarning}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-1 pt-1">
+                  <label className="text-[9px] font-bold text-slate-500 uppercase tracking-wider block">
+                    Rater Effective Date
+                  </label>
+                  <input
+                    id="input-rater-eff-date"
+                    type="date"
+                    value={raterEffectiveDate}
+                    onChange={(e) => setRaterEffectiveDate(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 bg-white font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* 2. Senior Rater & Reviewer for OIC */}
+              <div className="space-y-3 bg-white p-3 rounded border border-amber-200 shadow-sm">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-amber-950 uppercase tracking-wider block">
+                    2. Senior Rater
+                  </label>
+                  <select
+                    id="select-senior-rater"
+                    value={seniorRaterId}
+                    onChange={(e) => setSeniorRaterId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 bg-white"
+                  >
+                    <option value="">-- None --</option>
+                    {combinedRaterOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {seniorRaterId && (
+                    <div className="pt-1 space-y-0.5">
+                      <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Sr Rater Effective Date
+                      </label>
+                      <input
+                        id="input-senior-rater-eff-date"
+                        type="date"
+                        value={seniorRaterEffectiveDate}
+                        onChange={(e) => setSeniorRaterEffectiveDate(e.target.value)}
+                        className="w-full px-2 py-1 border border-slate-200 rounded text-[11px] focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 bg-white font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-slate-100">
+                  <label className="text-[10px] font-bold text-amber-950 uppercase tracking-wider block">
+                    3. Reviewer
+                  </label>
+                  <select
+                    id="select-reviewer"
+                    value={reviewerId}
+                    onChange={(e) => setReviewerId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 bg-white"
+                  >
+                    <option value="">-- None --</option>
+                    {combinedRaterOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  {reviewerId && (
+                    <div className="pt-1 space-y-0.5">
+                      <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
+                        Reviewer Effective Date
+                      </label>
+                      <input
+                        id="input-reviewer-eff-date"
+                        type="date"
+                        value={reviewerEffectiveDate}
+                        onChange={(e) => setReviewerEffectiveDate(e.target.value)}
+                        className="w-full px-2 py-1 border border-slate-200 rounded text-[11px] focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 bg-white font-mono"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

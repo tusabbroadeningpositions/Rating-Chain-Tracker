@@ -88,7 +88,9 @@ export interface OrgNode {
   children: OrgNode[];
 }
 
-export const SENIOR_RATER_RANKS = ["MAJ", "LTC", "COL", "CPT", "1LT", "2LT", "SGM", "MSG", "SFC", "SSG", "CW5", "CW4", "CW3", "CW2", "WO1"];
+export const SENIOR_RATER_RANKS = ["MAJ", "LTC", "COL", "BG", "MG", "LTG", "GEN", "CPT", "1LT", "2LT", "CSM", "SGM", "1SG", "MSG", "SFC", "SSG", "CW5", "CW4", "CW3", "CW2", "WO1"];
+
+const EXTENDED_RANK_PREFIXES = [...SENIOR_RATER_RANKS, "CIV", "SES", "DR", "MR", "MS", "MRS"];
 
 export function isLooksLikeId(val: string): boolean {
   if (!val) return false;
@@ -124,9 +126,15 @@ export function formatNameToLastFirstRank(nameStr: string, rankStr: string = "")
     }
   }
 
+  // Strip explicitly passed rank if raw already begins with it
+  if (extractedRank && raw.toUpperCase().startsWith(extractedRank.toUpperCase() + " ")) {
+    raw = raw.substring(extractedRank.length + 1).trim();
+  }
+
   // 2. Extract leading rank if present, e.g. "CPT Alger, Bonnie" or "CPT Bonnie Alger"
-  for (const rk of SENIOR_RATER_RANKS) {
-    if (raw.startsWith(rk + " ")) {
+  const upperRaw = raw.toUpperCase();
+  for (const rk of EXTENDED_RANK_PREFIXES) {
+    if (upperRaw.startsWith(rk + " ")) {
       if (!extractedRank) {
         extractedRank = rk;
       }
